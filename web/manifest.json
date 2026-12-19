@@ -1,0 +1,9 @@
+{
+  "name": "LanVault Media",
+  "short_name": "LanVault",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "description": "Private, encrypted, read-only LAN media viewer"
+}

@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#09090b">
+  <title>LanVault — Private Read-Only Media</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- LOCK SCREEN (Zero file/drive info until authenticated) -->
+  <section id="auth-screen" class="auth-screen hidden" aria-label="Sign in">
+    <div class="auth-card">
+      <div class="auth-badge">
+        <span class="dot"></span>
+        <span id="auth-security-badge">HTTPS · Read-Only · LAN Only</span>
+      </div>
+      <div class="auth-logo">
+        <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="10" rx="2.5"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          <circle cx="12" cy="16" r="1.4" fill="currentColor"></circle>
+        </svg>
+      </div>
+      <h1>LanVault</h1>
+      <p class="auth-sub">Enter the access passcode shown in your PC terminal, or scan the QR code.</p>
+
+      <form id="login-form" autocomplete="off">
+        <input
+          id="passcode-input"
+          type="password"
+          inputmode="text"
+          autocapitalize="characters"
+          spellcheck="false"
+          placeholder="XXXX-XXXX-XXXX"
+          required
+          aria-label="Access Passcode"
+        >
+        <button id="login-btn" type="submit" class="btn-primary">Unlock Vault</button>
+      </form>
+      <p id="auth-error" class="auth-error" role="alert"></p>
+
+      <div class="auth-footer">
+        <a id="trust-link" href="/trust" class="link-muted">iPad / iPhone HTTPS Video Setup &rarr;</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN APPLICATION SHELL -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- TOP NAVIGATION BAR -->
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand-group">
+          <button id="btn-sidebar" class="icon-btn" title="Drives & Folders" aria-label="Drives">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <button id="btn-back" class="icon-btn" title="Up one folder" aria-label="Up">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <span class="ro-pill" title="Strictly Read-Only: no files can be modified or deleted">RO</span>
+        </div>
+
+        <!-- INTERACTIVE BREADCRUMB NAVIGATION BAR (Press/Hold any crumb for instant preview!) -->
+        <nav id="breadcrumb-nav" class="breadcrumb-nav" aria-label="Path navigation">
+          <!-- Populated dynamically -->
+        </nav>
+
+        <div class="top-actions">
+          <button id="btn-nav-peek" class="icon-btn" title="Preview current folder" aria-label="Preview navigation">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+          <button id="btn-split-preview" class="icon-btn" title="Toggle Quick Preview Pane" aria-label="Split Preview">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="14" y1="3" x2="14" y2="21"/></svg>
+          </button>
+          <button id="btn-theme" class="icon-btn" title="Toggle Dark/Light theme" aria-label="Theme">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          </button>
+          <button id="btn-security" class="icon-btn" title="Security & Connected Devices" aria-label="Security">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- SEARCH, FILTER & SORT TOOLBAR -->
+      <div class="toolbar-row">
+        <div class="search-box">
+          <svg class="search-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="search-input" type="search" placeholder="Search media..." autocomplete="off" spellcheck="false">
+          <button id="btn-search-scope" class="scope-pill" title="Toggle Deep Search scope">Folder</button>
+          <button id="btn-search-clear" class="clear-btn hidden" aria-label="Clear search">&times;</button>
+        </div>
+
+        <div class="controls-scroll">
+          <div class="filter-pills" id="filter-pills" role="tablist">
+            <button class="pill active" data-kind="">All</button>
+            <button class="pill" data-kind="video">Videos</button>
+            <button class="pill" data-kind="image">Photos</button>
+            <button class="pill" data-kind="audio">Audio</button>
+            <button class="pill" data-kind="dir">Folders</button>
+          </div>
+
+          <div class="sort-group">
+            <select id="sort-select" aria-label="Sort by">
+              <option value="name">Name</option>
+              <option value="modified">Date Modified</option>
+              <option value="created">Date Created</option>
+              <option value="size">Size</option>
+              <option value="type">Type</option>
+              <option value="random">Shuffle</option>
+            </select>
+            <button id="btn-sort-order" class="ctrl-btn" title="Toggle Ascending/Descending" aria-label="Sort direction">↑</button>
+            <button id="btn-folders-first" class="ctrl-btn active" title="Keep folders first" aria-label="Folders first">📁</button>
+            <button id="btn-view-mode" class="ctrl-btn" title="Switch Grid / List view" aria-label="View mode">⊞</button>
+            <button id="btn-density" class="ctrl-btn" title="Thumbnail size" aria-label="Grid size">M</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN BODY: SIDEBAR + CONTENT + OPTIONAL QUICK PREVIEW SPLIT PANE -->
+    <div class="workspace">
+      <!-- DRIVES & EXTERNAL STORAGE SIDEBAR -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-header">
+          <span>Drives &amp; Locations</span>
+          <button id="btn-refresh-drives" class="mini-btn" title="Rescan external USB drives">↻ Scan</button>
+        </div>
+        <div id="roots-list" class="roots-list"></div>
+        <div class="sidebar-hint">
+          Hold or tap the eye icon on any drive or breadcrumb in the navigation bar to preview instantly.
+        </div>
+      </aside>
+      <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+      <!-- MEDIA BROWSER STAGE -->
+      <main id="media-stage" class="media-stage">
+        <div id="status-bar" class="status-bar">
+          <span id="status-summary">Loading...</span>
+          <span id="search-extra-filters" class="search-extra hidden">
+            <select id="min-size-select" aria-label="Minimum file size">
+              <option value="">Any size</option>
+              <option value="10485760">&gt; 10 MB</option>
+              <option value="104857600">&gt; 100 MB</option>
+              <option value="1073741824">&gt; 1 GB</option>
+            </select>
+          </span>
+        </div>
+
+        <div id="media-container" class="media-grid density-m"></div>
+        <div id="empty-state" class="empty-state hidden">
+          <p>No media items found here.</p>
+        </div>
+        <div id="load-more-sentinel" class="sentinel"></div>
+      </main>
+
+      <!-- QUICK PREVIEW SPLIT PANE (iPad / Desktop) -->
+      <aside id="quick-preview-pane" class="quick-preview hidden" aria-label="Quick Preview">
+        <div class="qp-header">
+          <span id="qp-title" class="qp-title">Preview</span>
+          <div class="qp-actions">
+            <a id="qp-download" class="mini-btn" download>Download</a>
+            <button id="qp-fullscreen" class="mini-btn">Expand</button>
+            <button id="qp-close" class="mini-btn" aria-label="Close preview">&times;</button>
+          </div>
+        </div>
+        <div id="qp-body" class="qp-body">
+          <p class="muted-center">Select any media item to preview it here.</p>
+        </div>
+        <div id="qp-meta" class="qp-meta"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- NAVIGATION BAR PEEK POPOVER (Appears when pressing/holding nav bar or eye button) -->
+  <div id="nav-peek-popover" class="nav-peek hidden" role="dialog" aria-label="Folder Preview">
+    <div class="nav-peek-head">
+      <div>
+        <div id="peek-title" class="peek-title">Folder</div>
+        <div id="peek-stats" class="peek-stats"></div>
+      </div>
+      <div class="peek-head-actions">
+        <button id="peek-open-btn" class="mini-btn primary">Open</button>
+        <button id="peek-close-btn" class="mini-btn">&times;</button>
+      </div>
+    </div>
+    <div id="peek-thumbs" class="peek-thumbs"></div>
+    <div id="peek-subfolders" class="peek-subfolders"></div>
+  </div>
+
+  <!-- FULLSCREEN MEDIA LIGHTBOX + CUSTOM VIDEO PLAYER WITH NAV-BAR SCRUB PREVIEW -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Media Viewer">
+    <div class="lb-topbar">
+      <button id="lb-close" class="lb-btn" aria-label="Close">✕</button>
+      <div class="lb-title-wrap">
+        <div id="lb-title" class="lb-title"></div>
+        <div id="lb-sub" class="lb-sub"></div>
+      </div>
+      <div class="lb-actions">
+        <a id="lb-download" class="lb-btn primary" download>↓ Save</a>
+      </div>
+    </div>
+
+    <div id="lb-stage" class="lb-stage">
+      <button id="lb-prev" class="lb-nav prev" aria-label="Previous">‹</button>
+      <div id="lb-content" class="lb-content"></div>
+      <button id="lb-next" class="lb-nav next" aria-label="Next">›</button>
+    </div>
+
+    <!-- CUSTOM VIDEO NAVIGATION BAR WITH TOUCH/PRESS THUMBNAIL PREVIEW -->
+    <div id="video-controls" class="video-controls hidden">
+      <div id="scrub-bar-wrap" class="scrub-bar-wrap" role="slider" aria-label="Video timeline navigation bar" tabindex="0">
+        <!-- Floating preview bubble appears when pressing/touching/hovering the navigation bar! -->
+        <div id="scrub-preview" class="scrub-preview hidden">
+          <div id="scrub-preview-visual" class="scrub-preview-visual">
+            <canvas id="scrub-canvas" width="200" height="112"></canvas>
+            <div id="scrub-sprite" class="scrub-sprite hidden"></div>
+            <img id="scrub-frame-img" class="scrub-frame-img hidden" alt="">
+          </div>
+          <div id="scrub-time-label" class="scrub-time-label">0:00</div>
+        </div>
+        <div class="scrub-track">
+          <div id="scrub-buffered" class="scrub-buffered"></div>
+          <div id="scrub-progress" class="scrub-progress"></div>
+          <div id="scrub-thumb" class="scrub-thumb"></div>
+        </div>
+      </div>
+
+      <div class="vc-row">
+        <div class="vc-left">
+          <button id="vc-play" class="vc-btn" aria-label="Play or Pause">▶</button>
+          <button id="vc-rw" class="vc-btn" aria-label="Back 10 seconds">-10s</button>
+          <button id="vc-ff" class="vc-btn" aria-label="Forward 10 seconds">+10s</button>
+          <span id="vc-time" class="vc-time">0:00 / 0:00</span>
+        </div>
+        <div class="vc-right">
+          <button id="vc-speed" class="vc-btn" title="Playback speed">1x</button>
+          <button id="vc-mute" class="vc-btn" aria-label="Mute">🔊</button>
+          <button id="vc-pip" class="vc-btn" title="Picture-in-Picture">PiP</button>
+          <button id="vc-fs" class="vc-btn" title="Fullscreen">⛶</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM FILMSTRIP NAVIGATION BAR (Press/scrub across to preview & jump) -->
+    <div id="lb-filmstrip" class="lb-filmstrip"></div>
+  </div>
+
+  <!-- SECURITY & SESSIONS MODAL -->
+  <div id="security-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Security">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Security &amp; Devices</h2>
+        <button id="sec-close" class="mini-btn">&times;</button>
+      </div>
+      <div class="sec-pills">
+        <span class="sec-chip ok">Strictly Read-Only</span>
+        <span class="sec-chip ok" id="sec-tls-chip">HTTPS TLS</span>
+        <span class="sec-chip ok">LAN IP Firewall</span>
+      </div>
+      <div id="sec-fp-box" class="sec-fp hidden">
+        <div class="sec-label">Local CA SHA-256 Fingerprint</div>
+        <code id="sec-fp-val"></code>
+        <a href="/trust" class="link-muted">Install iPad / iPhone HTTPS Trust Profile &rarr;</a>
+      </div>
+      <div class="sec-label">Active Connected Devices</div>
+      <div id="sessions-list" class="sessions-list"></div>
+      <div class="modal-actions">
+        <button id="btn-revoke-others" class="btn-secondary">Sign Out Other Devices</button>
+        <button id="btn-logout" class="btn-danger">Lock &amp; Sign Out</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

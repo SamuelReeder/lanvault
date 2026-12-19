@@ -1,0 +1,12 @@
+/target
+/target-wsl
+**/*.rs.bk
+*.pem
+*.key
+*.cer
+*.crt
+*.mobileconfig
+.env
+.env.*
+.DS_Store
+Thumbs.db
