@@ -110,6 +110,10 @@ impl MediaEngine {
         self.ffmpeg_path.is_some()
     }
 
+    pub fn has_native_video_thumbs(&self) -> bool {
+        self.ffmpeg_path.is_some() || cfg!(windows)
+    }
+
     /// Generate or fetch a cached JPEG thumbnail (image or video poster).
     pub async fn get_thumbnail(
         &self,
@@ -165,13 +169,26 @@ impl MediaEngine {
                     .map_err(|e| format!("Thumb worker failed: {e}"))?
             }
             MediaKind::Video => {
-                let Some(ffmpeg) = self.ffmpeg_path.clone() else {
-                    return Ok(None);
-                };
                 let p = file_path.clone();
-                tokio::task::spawn_blocking(move || generate_video_thumb(&ffmpeg, &p, dim))
+                let ffmpeg = self.ffmpeg_path.clone();
+                tokio::task::spawn_blocking(move || generate_video_thumb(ffmpeg.as_deref(), &p, dim))
                     .await
                     .map_err(|e| format!("Video thumb worker failed: {e}"))?
+            }
+            MediaKind::Doc => {
+                #[cfg(windows)]
+                {
+                    let p = file_path.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::win_thumb::extract_shell_thumbnail_jpeg(&p, dim)
+                    })
+                    .await
+                    .map_err(|e| format!("Doc thumb worker failed: {e}"))?
+                }
+                #[cfg(not(windows))]
+                {
+                    None
+                }
             }
             _ => None,
         };
@@ -582,6 +599,12 @@ fn generate_image_thumb(path: &Path, max_dim: u32, ffmpeg: Option<&Path>) -> Opt
         }
     }
 
+    // Native Windows Shell fallback (handles iPhone HEIC/HEIF, AVIF, RAW, etc. with zero deps!)
+    #[cfg(windows)]
+    if let Some(jpeg) = crate::win_thumb::extract_shell_thumbnail_jpeg(path, max_dim) {
+        return Some(jpeg);
+    }
+
     // Fallback to ffmpeg for HEIC/AVIF/exotic image formats if ffmpeg is available
     let ffmpeg = ffmpeg?;
     let vf = format!(
@@ -635,7 +658,14 @@ fn apply_exif_orientation(path: &Path, img: DynamicImage) -> DynamicImage {
     }
 }
 
-fn generate_video_thumb(ffmpeg: &Path, path: &Path, max_dim: u32) -> Option<Vec<u8>> {
+fn generate_video_thumb(ffmpeg: Option<&Path>, path: &Path, max_dim: u32) -> Option<Vec<u8>> {
+    // Fast native Windows Shell thumbnail first on Windows (instant OS cache / Media Foundation!)
+    #[cfg(windows)]
+    if let Some(jpeg) = crate::win_thumb::extract_shell_thumbnail_jpeg(path, max_dim) {
+        return Some(jpeg);
+    }
+
+    let ffmpeg = ffmpeg?;
     let vf = format!(
         "scale='min({max_dim},iw)':'min({max_dim},ih)':force_original_aspect_ratio=decrease"
     );

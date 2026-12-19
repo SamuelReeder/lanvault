@@ -98,6 +98,7 @@ async fn api_status(
             "tls": state.tls_enabled,
             "read_only": true,
             "has_ffmpeg": state.media.has_ffmpeg(),
+            "has_video_thumbs": state.media.has_native_video_thumbs(),
             "host_os": state.host_os,
             "version": env!("CARGO_PKG_VERSION"),
             "ca_fingerprint": state.ca_fingerprint,

@@ -5,6 +5,8 @@ mod media;
 mod security;
 mod tls;
 mod web;
+#[cfg(windows)]
+mod win_thumb;
 
 use api::{AppState, build_router};
 use axum::middleware;
@@ -167,12 +169,14 @@ async fn main() {
         }
     );
     println!(
-        "  Previews   : RAM cache {} MB | ffmpeg: {}",
+        "  Previews   : RAM cache {} MB | thumbnails: {}",
         cfg.cache_mb,
         if media.has_ffmpeg() {
-            "DETECTED (fast video thumbnails + storyboard sprites enabled)"
+            "images + ffmpeg video posters & 5x5 storyboard sprites"
+        } else if cfg!(windows) {
+            "images + native Windows Shell video/HEIC thumbnails + client scrub previews"
         } else {
-            "not found (instant client-side video scrub previews active)"
+            "images + client-side video posters & scrub previews"
         }
     );
     if let Some(fp) = &ca_fingerprint {

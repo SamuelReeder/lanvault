@@ -46,6 +46,110 @@
   let sentinelObserver = null;
   let searchDebounce = null;
   let toastTimer = null;
+  const clientPosterCache = new Map();
+  const posterQueue = [];
+  let activePosterWorkers = 0;
+
+  function enqueueClientVideoPoster(entry, imgEl, onDone) {
+    const key = `${entry.root_id}:${entry.rel_path}`;
+    if (clientPosterCache.has(key)) {
+      const cached = clientPosterCache.get(key);
+      if (cached && imgEl.isConnected) {
+        imgEl.src = cached;
+        onDone(true);
+      } else {
+        onDone(false);
+      }
+      return;
+    }
+    posterQueue.push({ key, url: mediaUrl(entry), imgEl, onDone });
+    drainPosterQueue();
+  }
+
+  function drainPosterQueue() {
+    while (activePosterWorkers < 2 && posterQueue.length > 0) {
+      const job = posterQueue.shift();
+      if (!job.imgEl.isConnected) continue;
+      if (clientPosterCache.has(job.key)) {
+        const cached = clientPosterCache.get(job.key);
+        if (cached) {
+          job.imgEl.src = cached;
+          job.onDone(true);
+        } else {
+          job.onDone(false);
+        }
+        continue;
+      }
+      activePosterWorkers++;
+      captureVideoPoster(job.url)
+        .then((dataUrl) => {
+          if (clientPosterCache.size > 400) {
+            const firstKey = clientPosterCache.keys().next().value;
+            clientPosterCache.delete(firstKey);
+          }
+          clientPosterCache.set(job.key, dataUrl);
+          if (dataUrl && job.imgEl.isConnected) {
+            job.imgEl.src = dataUrl;
+            job.onDone(true);
+          } else {
+            job.onDone(false);
+          }
+        })
+        .catch(() => {
+          clientPosterCache.set(job.key, null);
+          job.onDone(false);
+        })
+        .finally(() => {
+          activePosterWorkers--;
+          drainPosterQueue();
+        });
+    }
+  }
+
+  function captureVideoPoster(url) {
+    return new Promise((resolve) => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'metadata';
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        v.removeAttribute('src');
+        v.load();
+        resolve(val);
+      };
+      const timer = setTimeout(() => finish(null), 5000);
+      v.addEventListener('loadeddata', () => {
+        try {
+          if (Number.isFinite(v.duration) && v.duration > 1.5) {
+            v.currentTime = Math.min(1.5, v.duration * 0.15);
+          } else {
+            drawFrame();
+          }
+        } catch {
+          drawFrame();
+        }
+      }, { once: true });
+      const drawFrame = () => {
+        if (!v.videoWidth || !v.videoHeight) return finish(null);
+        const maxDim = 320;
+        const scale = Math.min(1, maxDim / Math.max(v.videoWidth, v.videoHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(v.videoWidth * scale));
+        c.height = Math.max(1, Math.round(v.videoHeight * scale));
+        const ctx = c.getContext('2d');
+        if (!ctx) return finish(null);
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        finish(c.toDataURL('image/jpeg', 0.72));
+      };
+      v.addEventListener('seeked', drawFrame, { once: true });
+      v.addEventListener('error', () => finish(null), { once: true });
+      v.src = url;
+    });
+  }
 
   // Helpers
   function esc(str) {
@@ -671,7 +775,7 @@
   function buildGridCard(entry) {
     const card = document.createElement('div');
     card.className = 'card';
-    const showThumb = entry.kind === 'image' || (entry.kind === 'video' && state.hasFfmpeg);
+    const showThumb = entry.kind === 'image' || entry.kind === 'video' || entry.kind === 'doc';
     const tSrc = entry.ext === 'svg' ? mediaUrl(entry) : thumbUrl(entry, 360);
 
     const badge =
@@ -709,12 +813,26 @@
 
     const img = card.querySelector('.thumb-img');
     if (img) {
+      let fallbackTried = false;
       img.addEventListener('load', () => {
         img.classList.add('loaded');
         const ph = card.querySelector('.thumb-placeholder');
         if (ph) ph.style.display = 'none';
       });
       img.addEventListener('error', () => {
+        if (!fallbackTried) {
+          fallbackTried = true;
+          if (entry.kind === 'image' && entry.ext !== 'svg') {
+            img.src = mediaUrl(entry);
+            return;
+          }
+          if (entry.kind === 'video') {
+            enqueueClientVideoPoster(entry, img, (ok) => {
+              if (!ok) img.remove();
+            });
+            return;
+          }
+        }
         img.remove();
       });
       thumbObserver.observe(img);
@@ -727,7 +845,7 @@
   function buildListRow(entry) {
     const row = document.createElement('div');
     row.className = 'list-row';
-    const showThumb = entry.kind === 'image' || (entry.kind === 'video' && state.hasFfmpeg);
+    const showThumb = entry.kind === 'image' || entry.kind === 'video' || entry.kind === 'doc';
     const tSrc = entry.ext === 'svg' ? mediaUrl(entry) : thumbUrl(entry, 160);
 
     row.innerHTML = `
@@ -752,8 +870,14 @@
 
     const img = row.querySelector('img');
     if (img) {
+      let fallbackTried = false;
       img.addEventListener('error', () => {
-        img.parentElement.textContent = kindIcon(entry.kind);
+        if (!fallbackTried && entry.kind === 'image' && entry.ext !== 'svg') {
+          fallbackTried = true;
+          img.src = mediaUrl(entry);
+          return;
+        }
+        if (img.parentElement) img.parentElement.textContent = kindIcon(entry.kind);
       });
       thumbObserver.observe(img);
     }
@@ -861,7 +985,7 @@
       btn.className = `film-item${i === state.lightboxIndex ? ' active' : ''}`;
       btn.dataset.idx = String(i);
       btn.title = item.name;
-      if (item.kind === 'image' || (item.kind === 'video' && state.hasFfmpeg)) {
+      if (item.kind === 'image' || item.kind === 'video' || item.kind === 'doc') {
         const src = item.ext === 'svg' ? mediaUrl(item) : thumbUrl(item, 140);
         btn.innerHTML = `<img src="${src}" loading="lazy" alt="" onerror="this.remove()">`;
       } else {
