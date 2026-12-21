@@ -101,9 +101,10 @@ async fn main() {
     let auth = Arc::new(AuthManager::new(
         &passcode,
         auto_generated,
-        cfg.session_hours,
+        cfg.session_days,
         cfg.idle_mins,
         tls_enabled,
+        !cfg.ephemeral_sessions,
     ));
 
     let vault = Arc::new(VaultFs::new(
@@ -177,6 +178,16 @@ async fn main() {
             "images + native Windows Shell video/HEIC thumbnails + client scrub previews"
         } else {
             "images + client-side video posters & scrub previews"
+        }
+    );
+    println!(
+        "  Sessions   : {} trusted device(s) remembered (lifetime {}d{})",
+        auth.loaded_session_count(),
+        cfg.session_days,
+        if cfg.ephemeral_sessions {
+            ", ephemeral"
+        } else {
+            ", persistent across restarts"
         }
     );
     if let Some(fp) = &ca_fingerprint {
@@ -253,8 +264,7 @@ async fn main() {
                     }
                 }
                 "q" | "quit" | "exit" => {
-                    println!("[SHUTDOWN] Stopping LanVault and wiping all in-memory sessions...");
-                    auth_cli.revoke_all_sessions();
+                    println!("[SHUTDOWN] Stopping LanVault (trusted devices remain remembered; press 'r' before quitting to revoke all)...");
                     shutdown_handle.graceful_shutdown(Some(std::time::Duration::from_secs(2)));
                     break;
                 }
@@ -268,11 +278,9 @@ async fn main() {
 
     // Ctrl+C handler
     let ctrlc_handle = handle.clone();
-    let auth_ctrlc = auth.clone();
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
-            println!("\n[SHUTDOWN] Ctrl+C received — wiping sessions and shutting down...");
-            auth_ctrlc.revoke_all_sessions();
+            println!("\n[SHUTDOWN] Ctrl+C received — stopping LanVault (trusted devices remain remembered)...");
             ctrlc_handle.graceful_shutdown(Some(std::time::Duration::from_secs(2)));
         }
     });

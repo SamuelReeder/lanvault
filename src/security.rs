@@ -6,9 +6,11 @@ use axum::{
 };
 use dashmap::DashMap;
 use rand::{RngCore, rngs::OsRng};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fs;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
@@ -79,14 +81,39 @@ fn hash_secret(secret: &str) -> [u8; 32] {
     out
 }
 
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn default_session_store_path() -> PathBuf {
+    let base = dirs::config_local_dir()
+        .or_else(dirs::config_dir)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("lanvault").join("sessions.json")
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionInfo {
     pub id_prefix: String,
     pub client_ip: IpAddr,
     pub user_agent: String,
-    pub created_at: Instant,
-    pub last_seen: Instant,
     pub created_unix: u64,
+    pub last_seen_unix: u64,
+    pub expires_unix: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedSession {
+    token_hash_hex: String,
+    id_prefix: String,
+    client_ip: String,
+    user_agent: String,
+    created_unix: u64,
+    last_seen_unix: u64,
+    expires_unix: u64,
 }
 
 #[derive(Serialize)]
@@ -115,33 +142,139 @@ pub struct AuthManager {
     sessions: DashMap<[u8; 32], SessionInfo>,
     pairing_tokens: DashMap<String, PairingToken>,
     rate_limits: DashMap<IpAddr, RateLimitEntry>,
-    session_ttl: Duration,
-    idle_ttl: Duration,
+    session_ttl_secs: u64,
+    idle_ttl_secs: Option<u64>,
     secure_cookie: bool,
+    store_path: Option<PathBuf>,
 }
 
 impl AuthManager {
     pub fn new(
         passcode: &str,
         auto_generated: bool,
-        session_hours: u64,
+        session_days: u64,
         idle_mins: u64,
         secure_cookie: bool,
+        persist_sessions: bool,
     ) -> Self {
         let normalized = if auto_generated {
             passcode.trim().to_uppercase().replace(['-', ' '], "")
         } else {
             passcode.trim().to_string()
         };
-        Self {
+        let store_path = if persist_sessions {
+            Some(default_session_store_path())
+        } else {
+            None
+        };
+        let mgr = Self {
             passcode_hash: hash_secret(&normalized),
             passcode_case_insensitive: auto_generated,
             sessions: DashMap::new(),
             pairing_tokens: DashMap::new(),
             rate_limits: DashMap::new(),
-            session_ttl: Duration::from_secs(session_hours.max(1) * 3600),
-            idle_ttl: Duration::from_secs(idle_mins.max(5) * 60),
+            session_ttl_secs: session_days.max(1) * 86_400,
+            idle_ttl_secs: if idle_mins > 0 {
+                Some(idle_mins * 60)
+            } else {
+                None
+            },
             secure_cookie,
+            store_path,
+        };
+        mgr.load_persisted_sessions();
+        mgr
+    }
+
+    pub fn loaded_session_count(&self) -> usize {
+        self.prune_expired();
+        self.sessions.len()
+    }
+
+    fn load_persisted_sessions(&self) {
+        let Some(path) = &self.store_path else {
+            return;
+        };
+        let Ok(raw) = fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(list) = serde_json::from_str::<Vec<PersistedSession>>(&raw) else {
+            return;
+        };
+        let now = now_unix();
+        for item in list {
+            if item.expires_unix <= now {
+                continue;
+            }
+            if let Some(idle) = self.idle_ttl_secs {
+                if now.saturating_sub(item.last_seen_unix) > idle {
+                    continue;
+                }
+            }
+            let Ok(bytes) = hex::decode(&item.token_hash_hex) else {
+                continue;
+            };
+            if bytes.len() != 32 {
+                continue;
+            }
+            let mut hash = [0u8; 32];
+            hash.copy_from_slice(&bytes);
+            let client_ip = item
+                .client_ip
+                .parse::<IpAddr>()
+                .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+            self.sessions.insert(
+                hash,
+                SessionInfo {
+                    id_prefix: item.id_prefix,
+                    client_ip,
+                    user_agent: item.user_agent,
+                    created_unix: item.created_unix,
+                    last_seen_unix: item.last_seen_unix,
+                    expires_unix: item.expires_unix,
+                },
+            );
+        }
+    }
+
+    fn save_persisted_sessions(&self) {
+        let Some(path) = &self.store_path else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let now = now_unix();
+        let list: Vec<PersistedSession> = self
+            .sessions
+            .iter()
+            .filter(|e| e.expires_unix > now)
+            .map(|e| PersistedSession {
+                token_hash_hex: hex::encode(e.key()),
+                id_prefix: e.id_prefix.clone(),
+                client_ip: e.client_ip.to_string(),
+                user_agent: e.user_agent.clone(),
+                created_unix: e.created_unix,
+                last_seen_unix: e.last_seen_unix,
+                expires_unix: e.expires_unix,
+            })
+            .collect();
+
+        if let Ok(json) = serde_json::to_string_pretty(&list) {
+            let tmp = path.with_extension("json.tmp");
+            if fs::write(&tmp, json).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+                }
+                let _ = fs::rename(&tmp, path);
+            }
         }
     }
 
@@ -238,11 +371,8 @@ impl AuthManager {
         self.prune_expired();
         let raw_token = random_token_hex();
         let token_hash = hash_secret(&raw_token);
-        let now = Instant::now();
-        let created_unix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = now_unix();
+        let expires_unix = now.saturating_add(self.session_ttl_secs);
         let id_prefix = raw_token[..8].to_string();
         let clean_ua: String = user_agent
             .chars()
@@ -251,7 +381,7 @@ impl AuthManager {
             .collect();
 
         println!(
-            "[AUTH] New device connected: ip={} device=\"{}\" session={}...",
+            "[AUTH] Trusted device authorized: ip={} device=\"{}\" session={}...",
             ip,
             summarize_ua(&clean_ua),
             id_prefix
@@ -263,11 +393,12 @@ impl AuthManager {
                 id_prefix,
                 client_ip: ip,
                 user_agent: clean_ua,
-                created_at: now,
-                last_seen: now,
-                created_unix,
+                created_unix: now,
+                last_seen_unix: now,
+                expires_unix,
             },
         );
+        self.save_persisted_sessions();
         raw_token
     }
 
@@ -276,31 +407,41 @@ impl AuthManager {
             return None;
         }
         let token_hash = hash_secret(raw_token);
-        let now = Instant::now();
+        let now = now_unix();
 
         let mut entry = self.sessions.get_mut(&token_hash)?;
-        if now.duration_since(entry.created_at) > self.session_ttl
-            || now.duration_since(entry.last_seen) > self.idle_ttl
-        {
+        let expired = now > entry.expires_unix
+            || self
+                .idle_ttl_secs
+                .map(|idle| now.saturating_sub(entry.last_seen_unix) > idle)
+                .unwrap_or(false);
+        if expired {
             drop(entry);
             self.sessions.remove(&token_hash);
+            self.save_persisted_sessions();
             return None;
         }
 
-        // Bind session strictly to private LAN IP; log if IP changed (e.g. Wi-Fi roam)
-        // Strict IP binding prevents stolen cookie replay from another device on the LAN!
-        if entry.client_ip != client_ip {
-            return None;
-        }
+        // Update current LAN IP cleanly across DHCP renewals (global middleware still enforces private LAN-only IPs)
+        let ip_changed = entry.client_ip != client_ip;
+        let seen_stale = now.saturating_sub(entry.last_seen_unix) >= 3600;
+        entry.client_ip = client_ip;
+        entry.last_seen_unix = now;
+        let cloned = entry.clone();
+        drop(entry);
 
-        entry.last_seen = now;
-        Some(entry.clone())
+        if ip_changed || seen_stale {
+            self.save_persisted_sessions();
+        }
+        Some(cloned)
     }
 
     pub fn revoke_session(&self, raw_token: &str) {
         if raw_token.len() == 64 {
             let token_hash = hash_secret(raw_token);
-            self.sessions.remove(&token_hash);
+            if self.sessions.remove(&token_hash).is_some() {
+                self.save_persisted_sessions();
+            }
         }
     }
 
@@ -308,6 +449,7 @@ impl AuthManager {
         let count = self.sessions.len();
         self.sessions.clear();
         self.pairing_tokens.clear();
+        self.save_persisted_sessions();
         count
     }
 
@@ -327,7 +469,7 @@ impl AuthManager {
     }
 
     pub fn build_set_cookie(&self, raw_token: &str) -> String {
-        let max_age = self.session_ttl.as_secs();
+        let max_age = self.session_ttl_secs;
         let secure = if self.secure_cookie { "; Secure" } else { "" };
         format!(
             "{}={}; HttpOnly{}; SameSite=Strict; Path=/; Max-Age={}",
@@ -344,12 +486,21 @@ impl AuthManager {
     }
 
     fn prune_expired(&self) {
-        let now = Instant::now();
+        let now = now_unix();
+        let now_inst = Instant::now();
+        let before = self.sessions.len();
         self.sessions.retain(|_, s| {
-            now.duration_since(s.created_at) <= self.session_ttl
-                && now.duration_since(s.last_seen) <= self.idle_ttl
+            let within_max = now <= s.expires_unix;
+            let within_idle = self
+                .idle_ttl_secs
+                .map(|idle| now.saturating_sub(s.last_seen_unix) <= idle)
+                .unwrap_or(true);
+            within_max && within_idle
         });
-        self.pairing_tokens.retain(|_, p| now <= p.expires_at);
+        if self.sessions.len() != before {
+            self.save_persisted_sessions();
+        }
+        self.pairing_tokens.retain(|_, p| now_inst <= p.expires_at);
     }
 }
 

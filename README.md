@@ -12,9 +12,9 @@ Browse, watch, preview, search, sort, and download media across your PC and atta
 - **HTTPS (TLS 1.3 / 1.2) by Default**: Auto-generates a local ECDSA P-256 Root CA and a fresh leaf certificate covering your PC's current LAN IPs. Includes a one-tap `/trust` Apple `.mobileconfig` profile (public Root CA only) so iPad/iPhone Safari streams encrypted `<video>` natively with zero warnings.
 - **Zero Unauthorized Access**:
   - Generates a cryptographically random 60-bit passcode (`XXXX-XXXX-XXXX`) and a **single-use QR pairing code** in the terminal on startup (uses a URL `#fragment` so the pairing token never touches HTTP logs or referrers and burns on first use).
-  - Uses 256-bit `HttpOnly; Secure; SameSite=Strict` session cookies bound strictly to the client's private LAN IP.
+  - Uses 256-bit `HttpOnly; Secure; SameSite=Strict` session cookies persisted as SHA-256 hashes only in your local config folder (`%LOCALAPPDATA%\lanvault\sessions.json` / `~/.config/lanvault/sessions.json`), so already-authenticated iPads and iPhones stay signed in across server restarts for 30 days (configurable via `--session-days`, or opt into RAM-only via `--ephemeral-sessions`).
   - Per-IP brute-force protection (progressive delay + 15-minute lockout after 5 failed attempts).
-  - Live PC terminal kill-switches (`p` new QR, `r` revoke all sessions, `d` rescan drives, `s` list connected devices, `q` / `Ctrl+C` quit & wipe all in-memory sessions).
+  - Live PC terminal kill-switches (`p` new QR, `r` revoke all trusted devices immediately, `d` rescan drives, `s` list connected devices, `q` / `Ctrl+C` quit cleanly while preserving trusted devices).
 - **Private LAN-Only Firewall**: Drops any connection from a non-private/public IP with `403 Forbidden`.
 - **Media-Only & Sensitive Path Protection**: Exposes only photos, videos, and audio by default (`--include-docs` adds PDFs). Blocks path traversal, symlinks, Windows ADS/reserved names, and OS/credential locations (`Windows`, `AppData`, `.ssh`, `.gnupg`, `.aws`, `.git`, `.env`, keys, executables).
 - **Navigation Bar Press Previews**:
@@ -89,8 +89,9 @@ Then launch inside WSL with `--advertise-ip <YOUR_WINDOWS_LAN_IP>`.
 | `-b, --bind <ADDR>` | `0.0.0.0` | Interface to bind (non-LAN client IPs are always rejected) |
 | `-r, --root <DIR>` | *(auto)* | Explicit read-only root directory (repeatable) |
 | `--passcode <CODE>` | *(random)* | Custom access passcode (`LANVAULT_PASSCODE`) |
-| `--session-hours <N>` | `12` | Max session lifetime in hours |
-| `--idle-mins <N>` | `120` | Idle session timeout in minutes |
+| `--session-days <N>` | `30` | Trusted device session lifetime in days (persists across restarts) |
+| `--idle-mins <N>` | `0` | Optional idle timeout in minutes (`0` = disabled) |
+| `--ephemeral-sessions` | `false` | Keep sessions RAM-only (require re-login after every restart) |
 | `--cache-mb <MB>` | `160` | Max RAM-only thumbnail & sprite cache size |
 | `--include-docs` | `false` | Also allow viewing/downloading PDF files |
 | `--all-files` | `false` | Allow non-media files (sensitive OS/secret files stay blocked) |

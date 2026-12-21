@@ -25,13 +25,17 @@ pub struct Config {
     #[arg(long, env = "LANVAULT_PASSCODE")]
     pub passcode: Option<String>,
 
-    /// Session lifetime in hours
-    #[arg(long, default_value_t = 12)]
-    pub session_hours: u64,
+    /// Trusted device session lifetime in days (persists across restarts)
+    #[arg(long, default_value_t = 30)]
+    pub session_days: u64,
 
-    /// Session idle timeout in minutes
-    #[arg(long, default_value_t = 120)]
+    /// Optional session idle timeout in minutes (0 = disabled, stay signed in until session-days)
+    #[arg(long, default_value_t = 0)]
     pub idle_mins: u64,
+
+    /// Do not persist trusted device sessions to disk (require sign-in again after every restart)
+    #[arg(long, default_value_t = false)]
+    pub ephemeral_sessions: bool,
 
     /// Maximum in-memory thumbnail & preview cache size in MB (RAM-only, zero disk writes)
     #[arg(long, default_value_t = 160)]
