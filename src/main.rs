@@ -144,7 +144,7 @@ async fn main() {
     let addr = SocketAddr::new(bind_ip, cfg.port);
     let scheme = if tls_enabled { "https" } else { "http" };
     let primary_url = format!("{scheme}://{primary_ip}:{}", cfg.port);
-    let pair_token = auth.issue_pairing_token(300);
+    let pair_token = auth.issue_pairing_token();
     let pair_url = format!("{primary_url}/pair#{pair_token}");
 
     println!("\n================================================================");
@@ -214,7 +214,7 @@ async fn main() {
         println!("    Alt URL  : {scheme}://{ip}:{}", cfg.port);
     }
     println!("\n  Access Passcode : {passcode}");
-    println!("  Scan QR on iPad/iPhone (one-time secure link, expires in 5m):\n");
+    println!("  Scan QR on iPad/iPhone (valid while LanVault is running):\n");
     print_qr(&pair_url);
 
     if is_wsl() {
@@ -240,9 +240,9 @@ async fn main() {
         for line in stdin.lock().lines().map_while(Result::ok) {
             match line.trim().to_lowercase().as_str() {
                 "p" | "pair" | "qr" => {
-                    let tok = auth_cli.issue_pairing_token(300);
+                    let tok = auth_cli.issue_pairing_token();
                     let url = format!("{primary_url_cli}/pair#{tok}");
-                    println!("\n[PAIR] Fresh one-time QR code (valid 5 min):\n");
+                    println!("\n[PAIR] Fresh QR code (valid while LanVault is running):\n");
                     print_qr(&url);
                 }
                 "r" | "revoke" => {

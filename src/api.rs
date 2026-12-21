@@ -196,7 +196,7 @@ async fn auth_pair(
             .into_response();
     }
 
-    if !state.auth.consume_pairing_token(&payload.token) {
+    if !state.auth.verify_pairing_token(&payload.token) {
         let delay_ms = state.auth.record_failure(ip);
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         return (
@@ -204,7 +204,7 @@ async fn auth_pair(
             [(header::CACHE_CONTROL, "no-store")],
             Json(serde_json::json!({
                 "error": "invalid_pair_token",
-                "message": "QR pairing link expired or already used. Enter passcode or generate a new QR code in the PC terminal (press 'p')."
+                "message": "Invalid QR pairing link (server may have restarted). Scan the current QR code or enter the passcode."
             })),
         )
             .into_response();

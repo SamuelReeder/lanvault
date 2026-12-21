@@ -127,7 +127,6 @@ pub struct PublicSessionInfo {
 
 struct PairingToken {
     token_hash: [u8; 32],
-    expires_at: Instant,
 }
 
 struct RateLimitEntry {
@@ -278,19 +277,15 @@ impl AuthManager {
         }
     }
 
-    /// Issue a new single-use ephemeral QR pairing token valid for `ttl_secs` (default 5 min).
-    pub fn issue_pairing_token(&self, ttl_secs: u64) -> String {
+    /// Issue a cryptographically random 256-bit pairing token valid for as long as the server runs
+    /// (until rotated via 'p', revoked via 'r', or the server stops).
+    pub fn issue_pairing_token(&self) -> String {
         self.prune_expired();
         let raw = random_token_hex();
         let token_hash = hash_secret(&raw);
         let key = hex::encode(&token_hash[..8]);
-        self.pairing_tokens.insert(
-            key,
-            PairingToken {
-                token_hash,
-                expires_at: Instant::now() + Duration::from_secs(ttl_secs),
-            },
-        );
+        self.pairing_tokens
+            .insert(key, PairingToken { token_hash });
         raw
     }
 
@@ -351,18 +346,16 @@ impl AuthManager {
         bool::from(candidate_hash.ct_eq(&self.passcode_hash))
     }
 
-    /// Consume a single-use pairing token. Returns true once, then immediately burns it.
-    pub fn consume_pairing_token(&self, candidate: &str) -> bool {
+    /// Verify an active pairing token (reusable across devices while the server is running).
+    pub fn verify_pairing_token(&self, candidate: &str) -> bool {
         let trimmed = candidate.trim();
         if trimmed.len() != 64 {
             return false;
         }
         let candidate_hash = hash_secret(trimmed);
         let key = hex::encode(&candidate_hash[..8]);
-        if let Some((_, entry)) = self.pairing_tokens.remove(&key) {
-            let not_expired = Instant::now() <= entry.expires_at;
-            let matches = bool::from(candidate_hash.ct_eq(&entry.token_hash));
-            return not_expired && matches;
+        if let Some(entry) = self.pairing_tokens.get(&key) {
+            return bool::from(candidate_hash.ct_eq(&entry.token_hash));
         }
         false
     }
@@ -487,7 +480,6 @@ impl AuthManager {
 
     fn prune_expired(&self) {
         let now = now_unix();
-        let now_inst = Instant::now();
         let before = self.sessions.len();
         self.sessions.retain(|_, s| {
             let within_max = now <= s.expires_unix;
@@ -500,7 +492,6 @@ impl AuthManager {
         if self.sessions.len() != before {
             self.save_persisted_sessions();
         }
-        self.pairing_tokens.retain(|_, p| now_inst <= p.expires_at);
     }
 }
 
@@ -657,5 +648,22 @@ pub async fn require_auth_middleware(
             })),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pairing_token_is_reusable_until_revoked() {
+        let auth = AuthManager::new("TEST-1234-ABCD", true, 30, 0, true, false);
+        let tok = auth.issue_pairing_token();
+        assert!(auth.verify_pairing_token(&tok));
+        assert!(auth.verify_pairing_token(&tok));
+        assert!(auth.verify_pairing_token(&tok));
+        assert!(!auth.verify_pairing_token("0000000000000000000000000000000000000000000000000000000000000000"));
+        auth.revoke_all_sessions();
+        assert!(!auth.verify_pairing_token(&tok));
     }
 }
